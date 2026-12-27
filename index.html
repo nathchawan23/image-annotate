@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ใส่สัญลักษณ์บนรูป</title>
+<meta name="claude:search" content="เครื่องมือใส่สัญลักษณ์บนรูปในเบราว์เซอร์ เปิดได้ทีละหลายรูป วาดลูกศร กรอบ วงรี เส้น ข้อความ หมายเลข และเครื่องหมายถูกผิด แล้วบันทึกเป็นไฟล์แยกทีละรูปพร้อมย่อขนาด มีการเก็บงานอัตโนมัติในเครื่อง Image annotation and markup tool for many photos at once.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -164,6 +165,10 @@ canvas{display:block;touch-action:none;background:#fff}
 .sheet .dl img{max-height:200px}
 .sheet img{max-width:100%;max-height:60vh;object-fit:contain;border:1px solid var(--line);border-radius:6px;align-self:center}
 .sheet .row{display:flex;justify-content:flex-end;gap:8px}
+.resume{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 16px;background:var(--accent-soft);border-bottom:1px solid var(--accent)}
+.resume span{margin-right:auto}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent)}
 .sizeOpts{display:flex;gap:8px;flex-wrap:wrap}
 .sizeOpts .btn[aria-checked="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
 #sizePx{width:90px}
@@ -275,6 +280,12 @@ canvas{display:block;touch-action:none;background:#fff}
   </div>
 </section>
 
+<div class="resume" id="resume" hidden>
+  <span id="resumeMsg"></span>
+  <button class="btn primary" id="resumeYes" type="button">ทำต่อ</button>
+  <button class="btn" id="resumeNo" type="button">ลบทิ้ง</button>
+</div>
+
 <main class="stage" id="stage">
   <button class="empty" id="empty" type="button">
     <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="12" width="30" height="24" rx="3"></rect><path d="M12 8h27a3 3 0 0 1 3 3v21"></path><circle cx="15" cy="20" r="2.5"></circle><path d="M8 33l8-8 6 6 5-5 8 8"></path></svg>
@@ -293,6 +304,7 @@ canvas{display:block;touch-action:none;background:#fff}
 <footer class="foot">
   <span>เปิดได้ทีละหลายรูป ลากรูปมาวาง หรือวางจากคลิปบอร์ดด้วย <kbd>Ctrl</kbd>+<kbd>V</kbd></span>
   <span>พิมพ์ข้อความ: <kbd>Enter</kbd> ขึ้นบรรทัดใหม่ คลิกที่อื่นหรือกด <kbd>Esc</kbd> เพื่อจบ</span>
+  <span>เก็บงานอัตโนมัติไว้ในเบราว์เซอร์นี้ 7 วัน</span>
   <span>ดับเบิลคลิกข้อความเพื่อแก้ไข</span>
   <span>หมุนกรอบ: ลากจุดสีฟ้าเหนือกรอบที่เลือก</span>
   <span>กด <kbd>Shift</kbd> ค้างตอนลาก: ลูกศรล็อกมุม วงรีเป็นวงกลม</span>
@@ -319,6 +331,22 @@ canvas{display:block;touch-action:none;background:#fff}
     <div class="row">
       <button class="btn" id="sizeCancel" type="button">ยกเลิก</button>
       <button class="btn primary" id="sizeOk" type="button">บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="saveDlg" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="saveTitle" style="width:min(440px,100%)">
+    <h2 id="saveTitle">กำลังบันทึก</h2>
+    <div class="bar"><i id="saveBar"></i></div>
+    <p id="saveMsg" role="status"></p>
+    <div class="group" id="saveFromBox" hidden>
+      <label class="lab" for="saveFrom">ได้ไม่ครบ? บันทึกใหม่ตั้งแต่รูปที่</label>
+      <input class="numIn" type="number" id="saveFrom" min="1" step="1" value="1" inputmode="numeric">
+    </div>
+    <div class="row">
+      <button class="btn" id="saveStop" type="button">หยุด</button>
+      <button class="btn primary" id="saveGo" type="button" hidden></button>
     </div>
   </div>
 </div>
@@ -609,9 +637,9 @@ function render(){ if (raf) return; raf = requestAnimationFrame(function(){ raf 
 function commit(){
   states = states.slice(0, sidx+1); states.push(JSON.stringify(objs)); sidx = states.length-1;
   if (states.length > 200){ states.shift(); sidx--; }
-  updateThumb(); syncUI();
+  updateThumb(); keepEdits(docs[cur], states[sidx]); syncUI();
 }
-function restore(){ objs = JSON.parse(states[sidx]); if (!byId(selId)) selId = null; updateThumb(); syncUI(); render(); }
+function restore(){ objs = JSON.parse(states[sidx]); if (!byId(selId)) selId = null; updateThumb(); keepEdits(docs[cur], states[sidx]); syncUI(); render(); }
 function undo(){ closeEditor(true); if (sidx > 0){ sidx--; restore(); } }
 function redo(){ closeEditor(true); if (sidx < states.length-1){ sidx++; restore(); } }
 
@@ -685,11 +713,46 @@ function stash(){
   var d = docs[cur]; d.base=base; d.W=W; d.H=H; d.unit=unit; d.objs=objs; d.states=states; d.sidx=sidx; d.name=fileName; d.fmt=fmt;
 }
 function useDoc(d){ base=d.base; W=d.W; H=d.H; unit=d.unit; objs=d.objs; states=d.states; sidx=d.sidx; fileName=d.name; fmt=d.fmt||"jpg"; }
+/* Memory: a full-size bitmap is ~4 bytes per pixel (48 MB for a 12 MP photo), so only the image being
+   edited is ever decoded. Every other doc keeps just its original file (src), its objects and a thumbnail. */
+function drop(c){ if (c){ c.width = 0; c.height = 0; } }
+function decodeFrom(blob, w, h){
+  return new Promise(function(res, rej){
+    if (!blob){ rej(new Error("no source")); return; }
+    var url = URL.createObjectURL(blob), img = new Image();
+    img.onload = function(){
+      try {
+        var c = document.createElement("canvas"); c.width = w; c.height = h;
+        var x = c.getContext("2d"); x.fillStyle = "#ffffff"; x.fillRect(0,0,w,h); x.drawImage(img, 0, 0, w, h);
+        res(c);
+      } catch (e){ rej(e); }
+      URL.revokeObjectURL(url); img.onload = img.onerror = null; img.src = "";
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); rej(new Error("decode")); };
+    img.src = url;
+  });
+}
+/* The original file may have been moved or changed on disk since it was opened: fall back to the autosaved copy. */
+function decode(d){
+  return decodeFrom(d.src, d.W, d.H).catch(function(){
+    return idbGet("docs", d.id).then(function(r){ d.src = r && r.src; return decodeFrom(d.src, d.W, d.H); });
+  });
+}
+var showSeq = 0;
 function show(i){
   closeEditor(true); stash();
-  cur = i; useDoc(docs[i]); selId = null; numOverride = null;
-  cv.width = W; cv.height = H;
-  syncUI(); fit(); renderStrip();
+  var d = docs[i], seq = ++showSeq;
+  return decode(d).then(function(b){
+    if (seq !== showSeq || docs.indexOf(d) < 0){ drop(b); return; }
+    closeEditor(true); if (drag) endDrag(); stash();
+    var prev = docs[cur], old = base;
+    if (prev) prev.base = null;
+    d.base = b; cur = docs.indexOf(d); useDoc(d); selId = null; numOverride = null;
+    if (old !== b) drop(old);
+    cv.width = W; cv.height = H;
+    syncUI(); fit(); renderStrip();
+    var th = $("strip").children[cur]; if (th && th.scrollIntoView) th.scrollIntoView({block:"nearest", inline:"nearest"});
+  }, function(){ if (seq === showSeq) toast("เปิดรูป " + (d.name || "") + " ไม่ได้ ลองเปิดไฟล์นี้ใหม่อีกครั้ง"); });
 }
 function updateThumb(){
   var d = docs[cur]; if (!d) return;
@@ -706,7 +769,7 @@ function renderStrip(){
   st.hidden = isSample; $("empty").hidden = !isSample; wrap.hidden = isSample; $("saveBtn").disabled = isSample; var many = !isSample && docs.length > 1;
   $("saveAllBtn").hidden = !many; $("saveAllBtn").textContent = "บันทึกทั้งหมด (" + docs.length + " รูป)";
   $("saveBtn").classList.toggle("primary", !many); $("saveLab").textContent = many ? "บันทึกรูปนี้" : "บันทึกรูป";
-  st.textContent = "";
+  var sl = st.scrollLeft; st.textContent = "";
   docs.forEach(function(d, i){
     var w = document.createElement("div"); w.className = "thumb";
     if (i === cur) w.setAttribute("aria-current", "true");
@@ -722,53 +785,133 @@ function renderStrip(){
   });
   var add = document.createElement("button"); add.type = "button"; add.className = "addTile"; add.textContent = "+ เพิ่มรูป";
   add.addEventListener("click", function(){ $("file").click(); });
-  st.appendChild(add);
+  st.appendChild(add); st.scrollLeft = sl;
 }
 function removeDoc(i){
   closeEditor(true);
+  forget([docs[i]]);
   if (docs.length <= 1){ showEmpty(); return; }
   if (i === cur){ cur = -1; docs.splice(i, 1); show(Math.min(i, docs.length-1)); }
   else { stash(); docs.splice(i, 1); if (i < cur) cur--; renderStrip(); }
 }
-function setBase(src, w, h, name, type){
-  closeEditor(true); stash();
-  var max = 4096, k = Math.min(1, max/Math.max(w,h));
-  W = Math.max(1, Math.round(w*k)); H = Math.max(1, Math.round(h*k));
-  base = document.createElement("canvas"); base.width = W; base.height = H;
-  var b = base.getContext("2d"); b.fillStyle = "#ffffff"; b.fillRect(0,0,W,H); b.drawImage(src, 0, 0, W, H);
-  cv.width = W; cv.height = H; unit = Math.max(0.5, Math.max(W,H)/1000);
-  objs = []; selId = null; states = []; sidx = -1;
-  if (name) fileName = name;
-  fmt = /png/i.test(type || "") ? "png" : "jpg";
-  docs.push({}); cur = docs.length-1;
-  commit(); stash(); fit(); renderStrip();
+function thumbSize(w, h){ return Math.max(40, Math.min(260, Math.round(w/h*112))); }
+function addDoc(img, f){
+  var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 4096/Math.max(w,h));
+  var d = {id:newId(), src:f, name:(f.name || "รูป").replace(/\.[^.]+$/, ""), fmt:/png/i.test(f.type || "") ? "png" : "jpg",
+    W:Math.max(1, Math.round(w*k)), H:Math.max(1, Math.round(h*k)), objs:[], states:["[]"], sidx:0, base:null};
+  d.unit = Math.max(0.5, Math.max(d.W,d.H)/1000);
+  var t = d.thumb = document.createElement("canvas"); t.width = thumbSize(d.W, d.H); t.height = 112;
+  var c = t.getContext("2d"); c.fillStyle = "#ffffff"; c.fillRect(0,0,t.width,112);
+  c.imageSmoothingQuality = "high"; c.drawImage(img, 0, 0, t.width, 112);
+  docs.push(d); return keepDoc(d);
 }
 function loadFiles(list){
   var imgs = [].filter.call(list || [], function(f){ return f && /^image\//.test(f.type); });
   if (!imgs.length){ toast("ไฟล์ที่เลือกไม่ใช่รูปภาพ ลองเลือกไฟล์ PNG หรือ JPG"); return; }
+  closeEditor(true);
   if (isSample){ docs = []; cur = -1; isSample = false; }
-  var first = docs.length, failed = 0, i = 0;
+  var firstDoc = null, failed = 0, i = 0;
   (function next(){
     if (i >= imgs.length){
       if (!docs.length) showEmpty();
-      else if (docs.length > first){ show(first); setTool("arrow"); }
+      else if (firstDoc && docs.indexOf(firstDoc) >= 0){ show(docs.indexOf(firstDoc)); setTool("arrow"); }
       if (failed) toast("เปิดไม่ได้ " + failed + " รูป ลองใช้ไฟล์ PNG หรือ JPG");
       else if (imgs.length > 1) toast("เพิ่ม " + imgs.length + " รูปแล้ว เลือกรูปได้จากแถบด้านล่าง");
       return;
     }
+    if (imgs.length > 5) toast("กำลังเปิดรูป " + (i+1) + " จาก " + imgs.length, null, null, 20000);
     var f = imgs[i++], url = URL.createObjectURL(f), img = new Image();
+    function done(){ URL.revokeObjectURL(url); img.onload = img.onerror = null; img.src = ""; }
     img.onload = function(){
-      setBase(img, img.naturalWidth, img.naturalHeight, (f.name || "รูป").replace(/\.[^.]+$/, ""), f.type);
-      URL.revokeObjectURL(url); next();
+      var n = docs.length, p = addDoc(img, f); done();
+      if (!firstDoc) firstDoc = docs[n];
+      p.then(next);
     };
-    img.onerror = function(){ URL.revokeObjectURL(url); failed++; next(); };
+    img.onerror = function(){ done(); failed++; next(); };
     img.src = url;
   })();
 }
 
+/* ---------- autosave (this browser only) ---------- */
+/* "docs" holds each original file once; "edits" holds the small part that changes: objects, name, thumbnail. */
+var KEEP_DAYS = 7, SID = Date.now().toString(36) + Math.random().toString(36).slice(2, 8), idSeq = 0, dbP = null, keepOff = false;
+function newId(){ idSeq++; return SID + "-" + ("00000" + idSeq).slice(-6); }
+function openDb(){
+  if (!dbP) dbP = new Promise(function(res, rej){
+    var q = indexedDB.open("annot-autosave", 1);
+    q.onupgradeneeded = function(){ q.result.createObjectStore("docs", {keyPath:"id"}); q.result.createObjectStore("edits", {keyPath:"id"}); };
+    q.onsuccess = function(){ res(q.result); }; q.onerror = q.onblocked = function(){ rej(q.error || new Error("blocked")); };
+  });
+  return dbP;
+}
+function idb(stores, mode, fn){
+  return openDb().then(function(db){ return new Promise(function(res, rej){
+    var t = db.transaction(stores, mode), r = fn(t);
+    t.oncomplete = function(){ res(r && r.result); }; t.onabort = t.onerror = function(){ rej(t.error || new Error("idb")); };
+  }); });
+}
+function idbGet(store, id){ return idb([store], "readonly", function(t){ return t.objectStore(store).get(id); }); }
+function keepFail(){
+  if (keepOff) return; keepOff = true;
+  toast("เบราว์เซอร์นี้เก็บงานอัตโนมัติไม่ได้ หรือพื้นที่เต็ม บันทึกรูปเป็นระยะไว้ด้วย", null, null, 8000);
+}
+function editRow(d, json){
+  return {id:d.id, sid:SID, at:Date.now(), name:d.name, fmt:d.fmt, W:d.W, H:d.H, unit:d.unit, objs:json, thumb:d.thumb ? d.thumb.toDataURL("image/jpeg", 0.8) : ""};
+}
+function keepDoc(d){
+  if (keepOff) return Promise.resolve();
+  return idb(["docs","edits"], "readwrite", function(t){
+    t.objectStore("docs").put({id:d.id, src:d.src}); t.objectStore("edits").put(editRow(d, "[]"));
+  }).catch(keepFail);
+}
+function keepEdits(d, json){
+  if (!d || !d.id || keepOff) return;
+  idb(["edits"], "readwrite", function(t){ t.objectStore("edits").put(editRow(d, json)); }).catch(keepFail);
+}
+function forget(list){
+  return idb(["docs","edits"], "readwrite", function(t){
+    list.forEach(function(d){ t.objectStore("docs").delete(d.id); t.objectStore("edits").delete(d.id); });
+  }).catch(function(){});
+}
+window.addEventListener("beforeunload", function(ev){ if (keepOff && docs.length){ ev.preventDefault(); ev.returnValue = ""; } });
+/* Another open tab holds a lock named after its session, so its work is not offered here. */
+function liveSessions(){
+  try {
+    if (!navigator.locks) return Promise.resolve({});
+    navigator.locks.request("annot-" + SID, function(){ return new Promise(function(){}); }).catch(function(){});
+    return navigator.locks.query().then(function(q){ var m = {}; (q.held || []).forEach(function(l){ m[l.name] = 1; }); return m; }, function(){ return {}; });
+  } catch (e){ return Promise.resolve({}); }
+}
+var leftover = [];
+function checkLeftover(){
+  Promise.all([liveSessions(), idb(["edits"], "readonly", function(t){ return t.objectStore("edits").getAll(); })]).then(function(a){
+    var old = Date.now() - KEEP_DAYS*864e5, rows = a[1].filter(function(r){ return r.sid !== SID && !a[0]["annot-" + r.sid]; });
+    var gone = rows.filter(function(r){ return r.at < old; }); if (gone.length) forget(gone);
+    leftover = rows.filter(function(r){ return r.at >= old; }); if (!leftover.length) return;
+    var last = Math.max.apply(null, leftover.map(function(r){ return r.at; }));
+    $("resumeMsg").textContent = "มีงานค้างอยู่ " + leftover.length + " รูป แก้ล่าสุด " + new Date(last).toLocaleString("th-TH", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
+    $("resume").hidden = false;
+  }).catch(function(){});
+}
+$("resumeNo").addEventListener("click", function(){ forget(leftover); leftover = []; $("resume").hidden = true; toast("ลบงานที่ค้างแล้ว"); });
+$("resumeYes").addEventListener("click", function(){
+  var rows = leftover; leftover = []; $("resume").hidden = true;
+  Promise.all(rows.map(function(r){ return new Promise(function(res){
+    var d = {id:r.id, src:null, name:r.name, fmt:r.fmt, W:r.W, H:r.H, unit:r.unit, objs:JSON.parse(r.objs), states:[r.objs], sidx:0, base:null};
+    d.objs.forEach(function(o){ if (o.id >= nextId) nextId = o.id + 1; });
+    var t = d.thumb = document.createElement("canvas"), im = new Image(); t.width = thumbSize(d.W, d.H); t.height = 112;
+    im.onload = function(){ t.getContext("2d").drawImage(im, 0, 0, t.width, 112); res(d); }; im.onerror = function(){ res(d); }; im.src = r.thumb;
+  }); })).then(function(list){
+    if (isSample){ docs = []; cur = -1; isSample = false; }
+    var n = docs.length;
+    list.forEach(function(d){ docs.push(d); keepEdits(d, d.states[0]); });
+    show(n); setTool("arrow"); toast("เปิดงานที่ค้าง " + list.length + " รูปแล้ว");
+  });
+});
+
 /* ---------- empty start ---------- */
 function showEmpty(){
-  isSample = true; docs = []; cur = -1;
+  isSample = true; docs = []; cur = -1; showSeq++; drop(base); base = document.createElement("canvas");
   objs = []; states = []; sidx = -1; selId = null;
   renderStrip(); syncUI();
 }
@@ -1061,6 +1204,7 @@ document.addEventListener("keydown", function(ev){
   var t = ev.target;
   if (t === editor || (t.tagName === "INPUT" && t.type !== "range" && t.type !== "checkbox")) return;
   var k = ev.key.toLowerCase(), mod = ev.ctrlKey || ev.metaKey;
+  if (!$("saveDlg").hidden) return;
   if (!$("sizeDlg").hidden){ if (k === "escape") $("sizeDlg").hidden = true; return; }
   if (mod && k === "z"){ ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
   if (mod && k === "y"){ ev.preventDefault(); redo(); return; }
@@ -1081,7 +1225,7 @@ function directSave(blob, name){
   var u = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = u; a.download = name; a.style.display = "none";
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(function(){ URL.revokeObjectURL(u); }, 20000);
+  setTimeout(function(){ URL.revokeObjectURL(u); }, 120000);
 }
 /* Keep saved files under the 10 MB attachment limit: photos go out as JPG (like the original), PNG stays PNG only while it fits. */
 var LIMIT = 9.5e6;
@@ -1119,10 +1263,10 @@ function sized(src){
   var tw = Math.max(1, Math.round(src.width*k)), th = Math.max(1, Math.round(src.height*k)), c = src, n;
   while (c.width/2 > tw){
     n = document.createElement("canvas"); n.width = Math.round(c.width/2); n.height = Math.round(c.height/2);
-    n.getContext("2d").drawImage(c, 0, 0, n.width, n.height); c = n;
+    n.getContext("2d").drawImage(c, 0, 0, n.width, n.height); if (c !== src) drop(c); c = n;
   }
   n = document.createElement("canvas"); n.width = tw; n.height = th;
-  var x = n.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(c, 0, 0, tw, th);
+  var x = n.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(c, 0, 0, tw, th); if (c !== src) drop(c);
   return n;
 }
 function syncSize(){
@@ -1191,7 +1335,9 @@ $("saveBtn").addEventListener("click", function(){
   closeEditor(true);
   var out = document.createElement("canvas"); out.width = W; out.height = H;
   paint(out.getContext("2d"), true);
-  encode(sized(out), fmt).then(function(r){
+  var small = sized(out);
+  encode(small, fmt).then(function(r){
+    drop(out); drop(small);
     var blob = r && r.blob, nm = fileName + "-ใส่สัญลักษณ์." + (r ? r.ext : "png");
     if (!blob){ toast("สร้างไฟล์รูปไม่สำเร็จ ลองใช้รูปที่เล็กลง"); return; }
     if (standalone){ directSave(blob, nm); toast("ดาวน์โหลดรูปแล้ว " + mb(blob)); return; }
@@ -1207,68 +1353,130 @@ $("saveBtn").addEventListener("click", function(){
   });
 });
 
-function saveSeq(files, i, tries){
-  if (i >= files.length){ toast("บันทึกครบ " + files.length + " รูปแล้ว"); return; }
-  toast("กำลังบันทึกรูปที่ " + (i+1) + " จาก " + files.length + " กดยืนยันในหน้าต่างที่ขึ้นมา");
-  downloads.save({filename: files[i].name, data: files[i].blob}).then(function(){
-    setTimeout(function(){ saveSeq(files, i+1, 0); }, 400);
-  }).catch(function(err){
-    var code = err && err.code;
-    if (code === "rate_limited" && tries < 8){ setTimeout(function(){ saveSeq(files, i, tries+1); }, 3000); return; }
-    if (code === "declined"){ toast("หยุดบันทึกที่รูปที่ " + (i+1) + " บันทึกไปแล้ว " + i + " รูป"); return; }
-    toast("บันทึกอัตโนมัติไม่สำเร็จ (" + (code || "ไม่ทราบสาเหตุ") + ") แสดงรูปที่เหลือให้บันทึกเอง");
-    showModal(files.slice(i).map(function(f){ return f.blob; }));
+/* Save all: strictly one image at a time (decode, draw, encode, hand over, free), so memory stays flat for any number of images. */
+function makeFile(job){
+  var d = job.d, live = d === docs[cur] && d.base;
+  return (live ? Promise.resolve(base) : decode(d)).then(function(b){
+    var out = document.createElement("canvas"), u = unit; out.width = d.W; out.height = d.H;
+    var c = out.getContext("2d"); c.drawImage(b, 0, 0);
+    unit = d.unit; try { d.objs.forEach(function(o){ drawObj(c, o); }); } finally { unit = u; }
+    if (!live) drop(b);
+    var small = sized(out);
+    return encode(small, d.fmt).then(function(r){
+      drop(out); drop(small);
+      if (!r) throw new Error("encode");
+      return {name: job.name + "-ใส่สัญลักษณ์." + r.ext, blob: r.blob};
+    });
   });
 }
-$("saveAllBtn").addEventListener("click", function(){
-  if (!sizeGo){ askSize(true, this); return; }
-  closeEditor(true); stash();
-  var used = {}, jobs = [], keep = cur;
-  docs.forEach(function(d){
-    useDoc(d);
-    var out = document.createElement("canvas"); out.width = W; out.height = H;
-    var c = out.getContext("2d"); c.drawImage(base, 0, 0);
-    for (var i=0;i<objs.length;i++) drawObj(c, objs[i]);
-    var nm = d.name || "รูป", n = nm, k = 2;
-    while (used[n]) n = nm + "-" + (k++);
-    used[n] = true;
-    jobs.push(encode(sized(out), fmt).then(function(r){ return r ? {name: n + "-ใส่สัญลักษณ์." + r.ext, blob: r.blob} : null; }));
+function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+var run = null, BATCH = 10;
+function saveView(title, msg, i, n, go){
+  $("saveTitle").textContent = title; $("saveMsg").textContent = msg; $("saveBar").style.width = (n ? i/n*100 : 0) + "%";
+  $("saveGo").hidden = !go; $("saveGo").textContent = go || "";
+}
+function saveEnd(r, title, from){
+  r.done = true;
+  var n = r.jobs.length, bad = r.failed.length ? " · ทำไม่สำเร็จ " + r.failed.length + " รูป: " + r.failed.slice(0, 5).join(", ") + (r.failed.length > 5 ? " …" : "") : "";
+  var hint = standalone && !r.share ? " ถ้าเบราว์เซอร์ถามเรื่องดาวน์โหลดหลายไฟล์ ให้กดอนุญาต" : "";
+  saveView(title, "ทำไปแล้ว " + r.ok + " รูป จากทั้งหมด " + n + " รูป" + bad + "." + hint, from >= n ? n : from, n, "บันทึกอีกครั้ง");
+  $("saveFromBox").hidden = false; $("saveFrom").max = n; $("saveFrom").value = from >= n ? 1 : from + 1;
+  $("saveStop").textContent = "ปิด";
+}
+function saveFile(f, tries){
+  if (standalone){ directSave(f.blob, f.name); return wait(500); }
+  return downloads.save({filename: f.name, data: f.blob}).then(function(){ return wait(400); }, function(err){
+    if (err && err.code === "rate_limited" && tries < 8) return wait(3000).then(function(){ return saveFile(f, tries+1); });
+    throw err;
   });
-  useDoc(docs[keep]);
-  toast("กำลังเตรียมไฟล์…");
-  Promise.all(jobs).then(function(list){
-    var files = list.filter(Boolean);
-    if (!files.length){ toast("สร้างไฟล์รูปไม่สำเร็จ"); return; }
-    if (standalone){
-      var blobs = files.map(function(f){ return f.blob; }), names = files.map(function(f){ return f.name; });
-      var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches, shareFiles = null;
-      if (coarse && navigator.canShare && window.File){
-        try {
-          shareFiles = files.map(function(f){ return new File([f.blob], f.name, {type: f.blob.type}); });
-          if (!navigator.canShare({files: shareFiles})) shareFiles = null;
-        } catch (e){ shareFiles = null; }
-      }
-      if (shareFiles){
-        navigator.share({files: shareFiles}).then(function(){ toast("ส่งออก " + files.length + " รูปแล้ว"); }, function(err){
-          if (err && err.name === "AbortError") return;
-          showModal(blobs, names);
-        });
-        return;
-      }
-      files.forEach(function(f, i){ setTimeout(function(){ directSave(f.blob, f.name); }, i*500); });
-      toast("กำลังดาวน์โหลด " + files.length + " รูป", "ได้ไม่ครบ?", function(){ showModal(blobs, names); }, 12000);
+}
+function saveLoop(r, i){
+  var n = r.jobs.length;
+  if (r.stop){ saveEnd(r, "หยุดแล้ว", i); return; }
+  if (i >= n){ saveEnd(r, r.failed.length ? "บันทึกเสร็จ แต่ไม่ครบ" : "บันทึกครบแล้ว", n); return; }
+  saveView("กำลังบันทึก", "รูปที่ " + (i+1) + " จาก " + n + (standalone ? "" : " กดยืนยันในหน้าต่างที่ขึ้นมา"), i, n);
+  makeFile(r.jobs[i]).then(function(f){
+    if (r.stop) return i;
+    return saveFile(f, 0).then(function(){ r.ok++; return i+1; }, function(err){
+      if (err && err.code === "declined"){ r.stop = true; return i; }
+      r.manual = true; return i;
+    });
+  }, function(){ r.failed.push(r.jobs[i].name); return i+1; }).then(function(k){
+    if (r.manual && !r.stop) batch(r, k); else saveLoop(r, k);
+  });
+}
+/* Phones (share sheet) and pages that may not download: ten images per tap. */
+function batch(r, i){
+  var n = r.jobs.length, end = Math.min(n, i+BATCH), files = [], k = i;
+  if (r.stop){ saveEnd(r, "หยุดแล้ว", i); return; }
+  if (i >= n){ saveEnd(r, r.failed.length ? "บันทึกเสร็จ แต่ไม่ครบ" : "บันทึกครบแล้ว", n); return; }
+  (function next(){
+    if (r.stop){ saveEnd(r, "หยุดแล้ว", i); return; }
+    if (k < end){
+      saveView("กำลังเตรียมรูป", "รูปที่ " + (k+1) + " จาก " + n, k, n);
+      makeFile(r.jobs[k]).then(function(f){ files.push(f); }, function(){ r.failed.push(r.jobs[k].name); }).then(function(){ k++; next(); });
       return;
     }
-    if (!downloads){ showModal(files.map(function(f){ return f.blob; })); return; }
-    saveSeq(files, 0, 0);
+    if (!files.length){ batch(r, end); return; }
+    var label = "รูปที่ " + (i+1) + "–" + end;
+    saveView(label + " พร้อมแล้ว", "จากทั้งหมด " + n + " รูป แบ่งบันทึกครั้งละ " + BATCH + " รูปเพื่อไม่ให้เครื่องค้าง", end, n, "บันทึก" + label);
+    r.go = function(){
+      function ok(){ r.go = null; r.ok += files.length; files = []; batch(r, end); }
+      if (!r.share){
+        r.go = null; showModal(files.map(function(f){ return f.blob; }), standalone ? files.map(function(f){ return f.name; }) : null);
+        r.closed = ok; return;
+      }
+      navigator.share({files: files.map(asFile)}).then(ok, function(err){
+        if (err && err.name === "AbortError") return;
+        r.share = false; r.go();
+      });
+    };
+  })();
+}
+function asFile(f){ return new File([f.blob], f.name, {type: f.blob.type}); }
+function canShareFiles(){
+  try {
+    return !!(standalone && window.matchMedia("(pointer: coarse)").matches && navigator.canShare && window.File &&
+      navigator.canShare({files: [new File([new Blob(["x"], {type:"image/jpeg"})], "a.jpg", {type:"image/jpeg"})]}));
+  } catch (e){ return false; }
+}
+function startSave(from){
+  var used = {}, jobs = docs.map(function(d){
+    var nm = d.name || "รูป", n = nm, k = 2;
+    while (used[n]) n = nm + "-" + (k++);
+    used[n] = true; return {d: d, name: n};
   });
+  run = {jobs: jobs, ok: 0, failed: [], stop: false, share: canShareFiles()};
+  $("saveStop").textContent = "หยุด"; $("saveFromBox").hidden = true; $("saveDlg").hidden = false; $("saveStop").focus();
+  if (run.share || (!standalone && !downloads)) batch(run, from); else saveLoop(run, from);
+}
+$("modalClose").addEventListener("click", modalDone);
+$("modal").addEventListener("click", function(ev){ if (ev.target === this) modalDone(); });
+function modalDone(){
+  (modalUrl || []).forEach(function(u){ URL.revokeObjectURL(u); }); modalUrl = []; $("modalImgs").textContent = "";
+  var f = run && run.closed; if (f){ run.closed = null; f(); }
+}
+$("saveStop").addEventListener("click", function(){
+  if (!run || run.done || run.stop){ $("saveDlg").hidden = true; run = null; return; }
+  run.stop = true;
+  if (run.go){ run.go = null; $("saveDlg").hidden = true; run = null; return; }
+  $("saveMsg").textContent = "กำลังหยุด…";
+});
+$("saveGo").addEventListener("click", function(){
+  if (!run) return;
+  if (run.go){ run.go(); return; }
+  if (run.done) startSave(Math.max(0, Math.min(docs.length-1, (parseInt($("saveFrom").value, 10) || 1) - 1)));
+});
+$("saveAllBtn").addEventListener("click", function(){
+  if (!sizeGo){ askSize(true, this); return; }
+  closeEditor(true); stash(); startSave(0);
 });
 
 /* ---------- start ---------- */
 if (window.ResizeObserver) new ResizeObserver(fit).observe(stage); else window.addEventListener("resize", fit);
 syncUI();
 var started = false;
-function start(){ if (started) return; started = true; showEmpty(); }
+function start(){ if (started) return; started = true; showEmpty(); checkLeftover(); }
 if (document.fonts && document.fonts.load){
   if (document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", function(){ if (started) render(); });
   Promise.all([document.fonts.load('600 20px Sarabun', "กa1"), document.fonts.load('700 20px Sarabun', "กa1"),
