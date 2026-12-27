@@ -198,6 +198,8 @@ canvas{display:block;touch-action:none;background:#fff}
       ลบ
     </button>
     <button class="btn" id="clearBtn" type="button">ล้างทั้งหมด</button>
+    <button class="btn" id="takeOut" type="button" title="ได้ไฟล์เครื่องมือนี้พร้อมสัญลักษณ์ที่วาดไว้ เปิดในเบราว์เซอร์แล้วบันทึกได้โดยไม่ต้องยืนยันทีละรูป" hidden>ใช้แบบไม่ถามทุกรูป</button>
+    <button class="btn" id="sizeSet" type="button" title="ตั้งขนาดรูปที่จะบันทึก">ขนาดไฟล์: เท่าเดิม</button>
     <button class="btn primary" id="saveAllBtn" type="button" hidden>บันทึกทั้งหมด</button>
     <button class="btn primary" id="saveBtn" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"></path></svg>
@@ -330,7 +332,7 @@ canvas{display:block;touch-action:none;background:#fff}
     <p id="sizeInfo"></p>
     <div class="row">
       <button class="btn" id="sizeCancel" type="button">ยกเลิก</button>
-      <button class="btn primary" id="sizeOk" type="button">บันทึก</button>
+      <button class="btn primary" id="sizeOk" type="button">ใช้ขนาดนี้</button>
     </div>
   </div>
 </div>
@@ -363,6 +365,15 @@ canvas{display:block;touch-action:none;background:#fff}
 <script>
 (function(){
 "use strict";
+/* A clean copy of this page, taken before anything changes it: the offline file is made from this. */
+var SRC = (function(){
+  var me = document.currentScript, root = document.documentElement, c = root.cloneNode(true);
+  var a = root.querySelectorAll("script"), b = c.querySelectorAll("script"), i;
+  for (i=0;i<b.length;i++){ if (a[i] === me) b[i].id = "app"; else b[i].remove(); }
+  c.querySelectorAll("meta[http-equiv],base").forEach(function(m){ m.remove(); });
+  c.removeAttribute("data-theme"); c.removeAttribute("style");
+  return "<!DOCTYPE html>\n" + c.outerHTML;
+})();
 var $ = function(id){ return document.getElementById(id); };
 var cv = $("cv"), ctx = cv.getContext("2d");
 var stage = $("stage"), wrap = $("wrap"), editor = $("editor");
@@ -733,10 +744,36 @@ function decodeFrom(blob, w, h){
   });
 }
 /* The original file may have been moved or changed on disk since it was opened: fall back to the autosaved copy. */
-function decode(d){
+function decode(d, n){
+  n = n || 0;
   return decodeFrom(d.src, d.W, d.H).catch(function(){
-    return idbGet("docs", d.id).then(function(r){ d.src = r && r.src; return decodeFrom(d.src, d.W, d.H); });
+    return readKept(d).then(function(b){ return decodeFrom(b, d.W, d.H); });
+  }).then(function(c){ d.bad = false; return c; }, function(err){
+    if (n < 2) return wait(500*(n+1)).then(function(){ return decode(d, n+1); });
+    d.bad = true; showBad(); throw err;
   });
+}
+/* The autosaved original, read fully into memory so an unreadable copy is noticed here. */
+function readKept(d){
+  return idbGet("docs", d.id).then(function(r){
+    if (!r || !r.src) throw new Error("no source");
+    return new Response(r.src).arrayBuffer().then(function(b){
+      if (!b.byteLength) throw new Error("empty source");
+      return new Blob([b], {type: r.src.type || "image/jpeg"});
+    });
+  });
+}
+/* Images whose original cannot be read keep their drawings: dropping the file with the same name puts it back. */
+function showBad(){
+  var bad = docs.filter(function(d){ return d.bad; });
+  $("resumeYes").hidden = $("resumeNo").hidden = true; $("resume").hidden = !bad.length;
+  if (bad.length) $("resumeMsg").textContent = "เปิดไฟล์ต้นฉบับไม่ได้ " + bad.length + " รูป: " + bad.map(function(d){ return d.name; }).join(", ") + " · ลากไฟล์ชื่อเดิมมาวางที่หน้านี้ สัญลักษณ์ที่วาดไว้ยังอยู่ครบ";
+}
+function relink(img, f){
+  var nm = (f.name || "").replace(/\.[^.]+$/, ""), w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 4096/Math.max(w,h));
+  var d = docs.filter(function(x){ return x.bad && x.name === nm && x.W === Math.max(1, Math.round(w*k)) && x.H === Math.max(1, Math.round(h*k)); })[0];
+  if (!d) return null;
+  d.src = f; d.bad = false; showBad(); return d;
 }
 var showSeq = 0;
 function show(i){
@@ -785,7 +822,16 @@ function renderStrip(){
   });
   var add = document.createElement("button"); add.type = "button"; add.className = "addTile"; add.textContent = "+ เพิ่มรูป";
   add.addEventListener("click", function(){ $("file").click(); });
-  st.appendChild(add); st.scrollLeft = sl;
+  st.appendChild(add);
+  if (docs.length > 1){
+    var all = document.createElement("button"), armed = false; all.type = "button"; all.className = "addTile"; all.textContent = "เริ่มงานใหม่";
+    all.addEventListener("click", function(){
+      if (!armed){ armed = true; all.textContent = "กดอีกครั้งเพื่อลบทั้ง " + docs.length + " รูป"; setTimeout(function(){ armed = false; all.textContent = "เริ่มงานใหม่"; }, 4000); return; }
+      closeEditor(true); forget(docs); showEmpty();
+    });
+    st.appendChild(all);
+  }
+  st.scrollLeft = sl;
 }
 function removeDoc(i){
   closeEditor(true);
@@ -823,8 +869,8 @@ function loadFiles(list){
     var f = imgs[i++], url = URL.createObjectURL(f), img = new Image();
     function done(){ URL.revokeObjectURL(url); img.onload = img.onerror = null; img.src = ""; }
     img.onload = function(){
-      var n = docs.length, p = addDoc(img, f); done();
-      if (!firstDoc) firstDoc = docs[n];
+      var n = docs.length, rd = relink(img, f), p = rd ? keepSrc(rd) : addDoc(img, f); done();
+      if (!firstDoc) firstDoc = rd || docs[n];
       p.then(next);
     };
     img.onerror = function(){ done(); failed++; next(); };
@@ -860,9 +906,20 @@ function editRow(d, json){
 }
 function keepDoc(d){
   if (keepOff) return Promise.resolve();
-  return idb(["docs","edits"], "readwrite", function(t){
-    t.objectStore("docs").put({id:d.id, src:d.src}); t.objectStore("edits").put(editRow(d, "[]"));
-  }).catch(keepFail);
+  return idb(["edits"], "readwrite", function(t){ t.objectStore("edits").put(editRow(d, "[]")); }).then(function(){ return keepSrc(d); }).catch(keepFail);
+}
+/* Store the bytes themselves, not a reference to a file that may be moved or deleted later. */
+var srcOff = false;
+function keepSrc(d){
+  if (keepOff || srcOff) return Promise.resolve();
+  return new Response(d.src).arrayBuffer().then(function(b){
+    var copy = new Blob([b], {type: d.src.type || "image/jpeg"});
+    return idb(["docs"], "readwrite", function(t){ t.objectStore("docs").put({id:d.id, src:copy}); });
+  }).catch(function(){
+    /* Out of room for photos: the drawings are small and go on being kept. */
+    if (srcOff) return; srcOff = true;
+    toast("พื้นที่ของเบราว์เซอร์เต็ม รูปต่อจากนี้เก็บไว้เฉพาะสัญลักษณ์ ถ้าปิดหน้าไปต้องลากไฟล์รูปเดิมมาวางใหม่", null, null, 9000);
+  });
 }
 function keepEdits(d, json){
   if (!d || !d.id || keepOff) return;
@@ -878,23 +935,36 @@ window.addEventListener("beforeunload", function(ev){ if (keepOff && docs.length
 function liveSessions(){
   try {
     if (!navigator.locks) return Promise.resolve({});
-    navigator.locks.request("annot-" + SID, function(){ return new Promise(function(){}); }).catch(function(){});
+    if (!lockOn){ lockOn = true; navigator.locks.request("annot-" + SID, function(){ return new Promise(function(){}); }).catch(function(){}); }
     return navigator.locks.query().then(function(q){ var m = {}; (q.held || []).forEach(function(l){ m[l.name] = 1; }); return m; }, function(){ return {}; });
   } catch (e){ return Promise.resolve({}); }
 }
-var leftover = [];
+/* Unfinished work reopens by itself. Work still open in another window is waited for, never taken over. */
+var leftover = [], lockOn = false, leftTries = 0;
 function checkLeftover(){
   Promise.all([liveSessions(), idb(["edits"], "readonly", function(t){ return t.objectStore("edits").getAll(); })]).then(function(a){
     var old = Date.now() - KEEP_DAYS*864e5, rows = a[1].filter(function(r){ return r.sid !== SID && !a[0]["annot-" + r.sid]; });
+    var busy = a[1].filter(function(r){ return r.sid !== SID && r.at >= old && a[0]["annot-" + r.sid]; });
     var gone = rows.filter(function(r){ return r.at < old; }); if (gone.length) forget(gone);
-    leftover = rows.filter(function(r){ return r.at >= old; }); if (!leftover.length) return;
+    leftover = rows.filter(function(r){ return r.at >= old; });
+    $("resumeYes").hidden = $("resumeNo").hidden = !leftover.length;
+    if (!leftover.length){
+      if (busy.length && isSample){
+        if (++leftTries > 2){ $("resumeMsg").textContent = "มีงาน " + busy.length + " รูปเปิดอยู่ในอีกหน้าต่าง ปิดหน้าต่างนั้นแล้วงานจะขึ้นที่นี่เอง"; $("resume").hidden = false; }
+        setTimeout(checkLeftover, 2000);
+      } else $("resume").hidden = true;
+      return;
+    }
+    if (isSample && navigator.locks){ resumeWork(); return; }
     var last = Math.max.apply(null, leftover.map(function(r){ return r.at; }));
     $("resumeMsg").textContent = "มีงานค้างอยู่ " + leftover.length + " รูป แก้ล่าสุด " + new Date(last).toLocaleString("th-TH", {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
     $("resume").hidden = false;
   }).catch(function(){});
 }
 $("resumeNo").addEventListener("click", function(){ forget(leftover); leftover = []; $("resume").hidden = true; toast("ลบงานที่ค้างแล้ว"); });
-$("resumeYes").addEventListener("click", function(){
+$("resumeYes").addEventListener("click", resumeWork);
+function resumeWork(){
+  if (!leftover.length) return;
   var rows = leftover; leftover = []; $("resume").hidden = true;
   Promise.all(rows.map(function(r){ return new Promise(function(res){
     var d = {id:r.id, src:null, name:r.name, fmt:r.fmt, W:r.W, H:r.H, unit:r.unit, objs:JSON.parse(r.objs), states:[r.objs], sidx:0, base:null};
@@ -905,9 +975,17 @@ $("resumeYes").addEventListener("click", function(){
     if (isSample){ docs = []; cur = -1; isSample = false; }
     var n = docs.length;
     list.forEach(function(d){ docs.push(d); keepEdits(d, d.states[0]); });
-    show(n); setTool("arrow"); toast("เปิดงานที่ค้าง " + list.length + " รูปแล้ว");
+    renderStrip();
+    list.reduce(function(p, d){
+      return p.then(function(){ return readKept(d); }).then(function(){}, function(){ d.bad = true; });
+    }, Promise.resolve()).then(function(){
+      showBad();
+      var ok = list.filter(function(d){ return !d.bad && docs.indexOf(d) >= 0; })[0];
+      if (cur < 0 && ok){ show(docs.indexOf(ok)); setTool("arrow"); }
+    });
+    toast("เปิดงานที่ค้างไว้ " + list.length + " รูปให้แล้ว", null, null, 6000);
   });
-});
+}
 
 /* ---------- empty start ---------- */
 function showEmpty(){
@@ -1205,7 +1283,7 @@ document.addEventListener("keydown", function(ev){
   if (t === editor || (t.tagName === "INPUT" && t.type !== "range" && t.type !== "checkbox")) return;
   var k = ev.key.toLowerCase(), mod = ev.ctrlKey || ev.metaKey;
   if (!$("saveDlg").hidden) return;
-  if (!$("sizeDlg").hidden){ if (k === "escape") $("sizeDlg").hidden = true; return; }
+  if (!$("sizeDlg").hidden){ if (k === "escape") cancelSize(); return; }
   if (mod && k === "z"){ ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
   if (mod && k === "y"){ ev.preventDefault(); redo(); return; }
   if (mod || ev.altKey) return;
@@ -1218,9 +1296,28 @@ document.addEventListener("keydown", function(ev){
 /* ---------- save ---------- */
 var downloads = null, modalUrl = null;
 if (window.claude && typeof window.claude.use === "function"){
-  window.claude.use("downloads").then(function(d){ downloads = d; }).catch(function(){});
+  window.claude.use("downloads").then(function(d){ downloads = d; $("takeOut").hidden = !d; }).catch(function(){});
 }
 var standalone = !window.claude;
+/* The offline file carries the drawings (not the photos): dropping the same photos into it puts them together again. */
+$("takeOut").addEventListener("click", function(){
+  if (!downloads) return;
+  closeEditor(true); stash();
+  var rows = docs.map(function(d){ return editRow(d, d.states[d.sidx]); });
+  var data = "<script>window.annotWork=" + JSON.stringify(rows).replace(/</g, "\\u003c") + ";<\/script>\n";
+  var at = SRC.lastIndexOf("<script id=\"app\"");
+  if (at < 0){ toast("สร้างไฟล์ไม่สำเร็จ"); return; }
+  downloads.save({filename: "ใส่สัญลักษณ์บนรูป.html", data: SRC.slice(0, at) + data + SRC.slice(at)}).then(function(){
+    toast("เปิดไฟล์ที่ได้ แล้วลากรูปชุดเดิมมาวาง สัญลักษณ์จะกลับมาเอง", null, null, 9000);
+  }).catch(function(err){ if (!err || err.code !== "declined") toast("บันทึกไฟล์ไม่สำเร็จ ลองอีกครั้ง"); });
+});
+/* Drawings that came inside the file open once; after that this browser's own autosave is newer. */
+function openCarried(){
+  var w = window.annotWork; if (!standalone || !w || !w.length) return false;
+  var key = "annot-work-" + w[0].id + "-" + w[0].at;
+  try { if (localStorage.getItem(key)) return false; localStorage.setItem(key, "1"); } catch (e){}
+  liveSessions(); leftover = w; resumeWork(); return true;
+}
 function directSave(blob, name){
   var u = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = u; a.download = name; a.style.display = "none";
@@ -1252,7 +1349,7 @@ function encode(cvs, f){
 }
 /* ---------- resize on save ---------- */
 /* sizeP: percent of the original (0 = custom longest side in px). Never upscales. */
-var sizeP = 100, sizePx = 1600, sizeGo = false, sizeBtn = null, sizeAll = false;
+var sizeP = 100, sizePx = 1600, sizeOld = null;
 try {
   var sv = JSON.parse(localStorage.getItem("annot-size") || "null");
   if (sv && typeof sv.p === "number" && typeof sv.px === "number"){ sizeP = sv.p; sizePx = sv.px; }
@@ -1274,15 +1371,19 @@ function syncSize(){
   for (i=0;i<bs.length;i++) bs[i].setAttribute("aria-checked", +bs[i].dataset.p === sizeP ? "true" : "false");
   $("sizeCustom").hidden = sizeP !== 0;
   var info;
-  if (sizeAll) info = "ใช้กับทั้ง " + docs.length + " รูป แต่ละรูปย่อตามสัดส่วนเดิม";
+  if (isSample || docs.length > 1) info = "ใช้กับทุกรูปที่บันทึก แต่ละรูปย่อตามสัดส่วนเดิม";
   else {
     var k = outScale(W, H);
     info = "ขนาดที่จะได้ " + Math.max(1, Math.round(W*k)) + " × " + Math.max(1, Math.round(H*k)) + " px" + (k < 1 ? " (เดิม " + W + " × " + H + ")" : "");
   }
   $("sizeInfo").textContent = info + " · ไฟล์ไม่เกิน 10 MB";
 }
-function askSize(all, btn){
-  closeEditor(true); sizeAll = all; sizeBtn = btn;
+/* The size is a remembered setting, never a question asked on save. */
+function sizeLabel(){ $("sizeSet").textContent = "ขนาดไฟล์: " + (sizeP === 100 ? "เท่าเดิม" : sizeP ? sizeP + "%" : "ไม่เกิน " + sizePx + " px"); }
+function cancelSize(){ if (sizeOld){ sizeP = sizeOld[0]; sizePx = sizeOld[1]; } $("sizeDlg").hidden = true; }
+$("sizeSet").addEventListener("click", askSize);
+function askSize(){
+  closeEditor(true); sizeOld = [sizeP, sizePx];
   $("sizePx").value = sizePx; syncSize();
   $("sizeDlg").hidden = false; $("sizeOk").focus();
 }
@@ -1297,15 +1398,14 @@ $("sizePx").addEventListener("input", function(){
 });
 $("sizePx").addEventListener("keydown", function(ev){
   if (ev.key === "Enter"){ ev.preventDefault(); $("sizeOk").click(); }
-  else if (ev.key === "Escape") $("sizeDlg").hidden = true;
+  else if (ev.key === "Escape") cancelSize();
 });
-$("sizeCancel").addEventListener("click", function(){ $("sizeDlg").hidden = true; });
-$("sizeDlg").addEventListener("click", function(ev){ if (ev.target === this) this.hidden = true; });
+$("sizeCancel").addEventListener("click", cancelSize);
+$("sizeDlg").addEventListener("click", function(ev){ if (ev.target === this) cancelSize(); });
 $("sizeOk").addEventListener("click", function(){
   $("sizeDlg").hidden = true;
   try { localStorage.setItem("annot-size", JSON.stringify({p: sizeP, px: sizePx})); } catch (e){}
-  if (!sizeBtn) return;
-  sizeGo = true; try { sizeBtn.click(); } finally { sizeGo = false; }
+  sizeLabel();
 });
 function showModal(blobs, names){
   if (!Array.isArray(blobs)) blobs = [blobs];
@@ -1331,7 +1431,6 @@ function showModal(blobs, names){
 $("modalClose").addEventListener("click", function(){ $("modal").hidden = true; });
 $("modal").addEventListener("click", function(ev){ if (ev.target === this) this.hidden = true; });
 $("saveBtn").addEventListener("click", function(){
-  if (!sizeGo){ askSize(false, this); return; }
   closeEditor(true);
   var out = document.createElement("canvas"); out.width = W; out.height = H;
   paint(out.getContext("2d"), true);
@@ -1377,10 +1476,10 @@ function saveView(title, msg, i, n, go){
 }
 function saveEnd(r, title, from){
   r.done = true;
-  var n = r.jobs.length, bad = r.failed.length ? " · ทำไม่สำเร็จ " + r.failed.length + " รูป: " + r.failed.slice(0, 5).join(", ") + (r.failed.length > 5 ? " …" : "") : "";
+  var n = r.jobs.length, bad = r.failed.length ? " · ทำไม่สำเร็จ " + r.failed.length + " รูป: " + r.failed.join(", ") + " · ให้ปิดหน้าต่างนี้ แล้วลากไฟล์ต้นฉบับชื่อเดิมมาวาง สัญลักษณ์ที่วาดไว้ยังอยู่ครบ" : "";
   var hint = standalone && !r.share ? " ถ้าเบราว์เซอร์ถามเรื่องดาวน์โหลดหลายไฟล์ ให้กดอนุญาต" : "";
-  saveView(title, "ทำไปแล้ว " + r.ok + " รูป จากทั้งหมด " + n + " รูป" + bad + "." + hint, from >= n ? n : from, n, "บันทึกอีกครั้ง");
-  $("saveFromBox").hidden = false; $("saveFrom").max = n; $("saveFrom").value = from >= n ? 1 : from + 1;
+  saveView(title, "ทำไปแล้ว " + r.ok + " รูป จากทั้งหมด " + n + " รูป" + bad + "." + hint, from >= n ? n : from, n, r.failed.length && r.ok + r.failed.length >= n ? "ลองเฉพาะ " + r.failed.length + " รูปที่เหลือ" : "บันทึกอีกครั้ง");
+  $("saveFromBox").hidden = !!r.failed.length && r.ok + r.failed.length >= n; $("saveFrom").max = n; $("saveFrom").value = from >= n ? 1 : from + 1;
   $("saveStop").textContent = "ปิด";
 }
 function saveFile(f, tries){
@@ -1404,6 +1503,58 @@ function saveLoop(r, i){
   }, function(){ r.failed.push(r.jobs[i].name); return i+1; }).then(function(k){
     if (r.manual && !r.stop) batch(r, k); else saveLoop(r, k);
   });
+}
+/* Inside Claude every saved file needs its own confirmation, so all images go out as one ZIP: one confirmation. */
+var CRC = null;
+function crc32(u){
+  var i, k, c;
+  if (!CRC){ CRC = []; for (i=0;i<256;i++){ c = i; for (k=0;k<8;k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC[i] = c >>> 0; } }
+  c = 0xFFFFFFFF; for (i=0;i<u.length;i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function zipFiles(files){
+  var parts = [], dir = [], off = 0, dirLen = 0, d = new Date(), p = Promise.resolve();
+  var tm = d.getHours()<<11 | d.getMinutes()<<5 | d.getSeconds()>>1, dt = (d.getFullYear()-1980)<<9 | (d.getMonth()+1)<<5 | d.getDate();
+  function rec(fields){
+    var len = fields.reduce(function(a, f){ return a + f[0]; }, 0), v = new DataView(new ArrayBuffer(len)), at = 0;
+    fields.forEach(function(f){ if (f[0] === 2) v.setUint16(at, f[1], true); else v.setUint32(at, f[1], true); at += f[0]; });
+    return new Uint8Array(v.buffer);
+  }
+  files.forEach(function(f){
+    p = p.then(function(){ return new Response(f.blob).arrayBuffer(); }).then(function(buf){
+      var nm = new TextEncoder().encode(f.name), size = buf.byteLength;
+      var common = [[2,20],[2,0x0800],[2,0],[2,tm],[2,dt],[4,crc32(new Uint8Array(buf))],[4,size],[4,size],[2,nm.length],[2,0]];
+      parts.push(rec([[4,0x04034b50]].concat(common)), nm, f.blob);
+      dir.push(rec([[4,0x02014b50],[2,20]].concat(common, [[2,0],[2,0],[2,0],[4,0],[4,off]])), nm);
+      off += 30 + nm.length + size; dirLen += 46 + nm.length;
+    });
+  });
+  return p.then(function(){
+    var n = files.length;
+    return new Blob(parts.concat(dir, [rec([[4,0x06054b50],[2,0],[2,0],[2,n],[2,n],[4,dirLen],[4,off],[2,0]])]), {type:"application/zip"});
+  });
+}
+function saveZip(r, from){
+  var n = r.jobs.length, files = [], i = from;
+  (function next(){
+    if (r.stop){ saveEnd(r, "หยุดแล้ว", from); return; }
+    if (i < n){
+      saveView("กำลังเตรียมรูป", "รูปที่ " + (i+1) + " จาก " + n, i, n);
+      makeFile(r.jobs[i]).then(function(f){ files.push(f); }, function(){ r.failed.push(r.jobs[i].name); }).then(function(){ i++; next(); });
+      return;
+    }
+    if (!files.length){ saveEnd(r, "บันทึกไม่สำเร็จ", from); return; }
+    saveView("รูปพร้อมแล้ว", "กดยืนยันครั้งเดียว ได้ครบทั้ง " + files.length + " รูปในไฟล์ ZIP", n, n);
+    zipFiles(files).then(function(z){ return saveFile({name:"รูปใส่สัญลักษณ์-" + files.length + "-รูป.zip", blob:z}, 0); }).then(function(){
+      r.ok = files.length;
+      if (r.failed.length){ saveEnd(r, "บันทึกเสร็จ แต่ไม่ครบ", n); return; }
+      if (run === r){ $("saveDlg").hidden = true; run = null; }
+      toast("บันทึกครบ " + r.ok + " รูปแล้ว อยู่ในไฟล์ ZIP ไฟล์เดียว", null, null, 5000);
+    }, function(err){
+      if (err && err.code === "declined"){ saveEnd(r, "ยังไม่ได้บันทึก", from); return; }
+      r.failed = []; batch(r, from);
+    });
+  })();
 }
 /* Phones (share sheet) and pages that may not download: ten images per tap. */
 function batch(r, i){
@@ -1440,8 +1591,8 @@ function canShareFiles(){
       navigator.canShare({files: [new File([new Blob(["x"], {type:"image/jpeg"})], "a.jpg", {type:"image/jpeg"})]}));
   } catch (e){ return false; }
 }
-function startSave(from){
-  var used = {}, jobs = docs.map(function(d){
+function startSave(from, only){
+  var used = {}, jobs = only || docs.map(function(d){
     var nm = d.name || "รูป", n = nm, k = 2;
     while (used[n]) n = nm + "-" + (k++);
     used[n] = true; return {d: d, name: n};
@@ -1465,18 +1616,21 @@ $("saveStop").addEventListener("click", function(){
 $("saveGo").addEventListener("click", function(){
   if (!run) return;
   if (run.go){ run.go(); return; }
+  if (run.done && run.failed.length && run.ok + run.failed.length >= run.jobs.length){
+    var lost = run.failed; startSave(0, run.jobs.filter(function(j){ return lost.indexOf(j.name) >= 0; })); return;
+  }
   if (run.done) startSave(Math.max(0, Math.min(docs.length-1, (parseInt($("saveFrom").value, 10) || 1) - 1)));
 });
 $("saveAllBtn").addEventListener("click", function(){
-  if (!sizeGo){ askSize(true, this); return; }
   closeEditor(true); stash(); startSave(0);
 });
 
 /* ---------- start ---------- */
 if (window.ResizeObserver) new ResizeObserver(fit).observe(stage); else window.addEventListener("resize", fit);
 syncUI();
+sizeLabel();
 var started = false;
-function start(){ if (started) return; started = true; showEmpty(); checkLeftover(); }
+function start(){ if (started) return; started = true; showEmpty(); if (!openCarried()) checkLeftover(); }
 if (document.fonts && document.fonts.load){
   if (document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", function(){ if (started) render(); });
   Promise.all([document.fonts.load('600 20px Sarabun', "กa1"), document.fonts.load('700 20px Sarabun', "กa1"),
